@@ -11,13 +11,30 @@ from ..conection import crear_conexion
 from ..inicializacion import inicializar_base_datos
 
 TABLAS_ESPERADAS = (
+    "roles",
+    "especialidades",
     "usuarios",
+    "veterinarios",
+    "especies",
+    "categorias_producto",
+    "estados_cita",
+    "estados_pago",
+    "metodos_pago",
+    "tipos_registro",
+    "servicios",
+    "sedes",
+    "estados_solicitud",
+    "turnos",
+    "planes_cobertura",
     "productos",
     "mascotas",
     "citas",
     "vacunas",
     "historial",
     "pagos",
+    "pago_detalle",
+    "configuracion_usuario",
+    "solicitudes_cita",
 )
 
 

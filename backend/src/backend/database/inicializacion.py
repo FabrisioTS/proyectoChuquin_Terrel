@@ -1,8 +1,15 @@
 """Inicialización automática de la base de datos.
 
-Crea (si faltan) la base veterinaria_db, las tablas e índices del esquema
-(usuarios, productos, mascotas, citas, vacunas, historial y pagos), los
-usuarios de prueba, el catálogo de productos y datos de demostración.
+Crea (si faltan) la base veterinaria_db, los catálogos, las tablas e índices
+del esquema normalizado, los usuarios de prueba, los perfiles de veterinarios,
+el catálogo de productos y datos de demostración.
+
+Orden de arranque (importante para migrar bases antiguas):
+    1) bootstrap_usuarios.sql  (roles, especialidades, usuarios, veterinarios)
+    2) usuarios de prueba + roles + perfiles de veterinarios
+    3) crear_base_datos.sql    (esquema normalizado y migración de datos)
+    4) productos, datos demo y detalle de pagos históricos
+
 Es idempotente: se puede ejecutar en cada arranque sin duplicar datos.
 """
 
@@ -15,11 +22,14 @@ import pyodbc
 
 from ..core.config import DB_DRIVER, DB_NAME, DB_SERVER, DB_TIMEOUT
 from ..core.segurity import hash_password
+from ..repositories.catalogos import obtener_id, obtener_o_crear_id
 from .semillas import MASCOTAS_DEMO, PRODUCTOS_SEMILLA
 
 logger = logging.getLogger(__name__)
 
-RUTA_SQL = Path(__file__).resolve().parent / "scripts" / "crear_base_datos.sql"
+DIRECTORIO_SQL = Path(__file__).resolve().parent / "scripts"
+RUTA_SQL = DIRECTORIO_SQL / "crear_base_datos.sql"
+RUTA_BOOTSTRAP = DIRECTORIO_SQL / "bootstrap_usuarios.sql"
 
 USUARIOS_PRUEBA = (
     {
@@ -58,6 +68,35 @@ USUARIOS_PRUEBA = (
         "password": "Vet12345",
         "rol": "veterinario",
     },
+    {
+        "nombres": "Alonso",
+        "apellidos": "Requena",
+        "email": "alonso.requena@veterinaria.com",
+        "telefono": "987654325",
+        "dni": "10000005",
+        "password": "Vet12345",
+        "rol": "veterinario",
+    },
+    {
+        "nombres": "Lucía",
+        "apellidos": "Mendoza",
+        "email": "lucia.mendoza@veterinaria.com",
+        "telefono": "987654326",
+        "dni": "10000006",
+        "password": "Vet12345",
+        "rol": "veterinario",
+    },
+)
+
+# (email, nombre_mostrado, especialidad)
+VETERINARIOS_PRUEBA = (
+    (
+        "mariana.pariona@veterinaria.com",
+        "Dra. Mariana Pariona",
+        "Medicina General",
+    ),
+    ("alonso.requena@veterinaria.com", "Dr. Alonso Requena", "Dermatología"),
+    ("lucia.mendoza@veterinaria.com", "Dra. Lucía Mendoza", "Medicina General"),
 )
 
 
@@ -121,8 +160,10 @@ def _insertar_usuarios_prueba(conexion: pyodbc.Connection) -> int:
             cursor.execute(
                 """
                 INSERT INTO dbo.usuarios
-                    (nombres, apellidos, email, telefono, dni, password_hash, rol)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (nombres, apellidos, email, telefono, dni, password_hash,
+                     rol_id)
+                VALUES (?, ?, ?, ?, ?, ?,
+                        (SELECT id FROM dbo.roles WHERE nombre = ?))
                 """,
                 usuario["nombres"],
                 usuario["apellidos"],
@@ -143,22 +184,66 @@ def _insertar_usuarios_prueba(conexion: pyodbc.Connection) -> int:
 
 
 def _asignar_roles(conexion: pyodbc.Connection) -> None:
-    """Corrige el rol de los usuarios de prueba ya existentes.
-
-    Necesario cuando la base se creó antes de agregar la columna `rol`:
-    todas las filas quedaron como 'propietario' por el valor por defecto.
-    """
+    """Corrige el rol de los usuarios de prueba ya existentes."""
     cursor = conexion.cursor()
 
     try:
         for usuario in USUARIOS_PRUEBA:
             cursor.execute(
-                "UPDATE dbo.usuarios SET rol = ? WHERE email = ?",
+                """
+                UPDATE dbo.usuarios
+                SET rol_id = (SELECT id FROM dbo.roles WHERE nombre = ?)
+                WHERE email = ?
+                """,
                 usuario["rol"],
                 usuario["email"],
             )
     finally:
         cursor.close()
+
+
+def _seed_veterinarios(conexion: pyodbc.Connection) -> None:
+    """Crea/actualiza el perfil 1:1 de los veterinarios de prueba."""
+    for email, nombre_mostrado, especialidad in VETERINARIOS_PRUEBA:
+        usuario_id = _obtener_id_usuario(conexion, email)
+        especialidad_id = obtener_id(conexion, "especialidades", especialidad)
+
+        if usuario_id is None or especialidad_id is None:
+            continue
+
+        cursor = conexion.cursor()
+
+        try:
+            cursor.execute(
+                "SELECT 1 FROM dbo.veterinarios WHERE usuario_id = ?",
+                usuario_id,
+            )
+
+            if cursor.fetchone() is not None:
+                cursor.execute(
+                    """
+                    UPDATE dbo.veterinarios
+                    SET especialidad_id = ?, nombre_mostrado = ?
+                    WHERE usuario_id = ?
+                    """,
+                    especialidad_id,
+                    nombre_mostrado,
+                    usuario_id,
+                )
+                continue
+
+            cursor.execute(
+                """
+                INSERT INTO dbo.veterinarios
+                    (usuario_id, especialidad_id, nombre_mostrado)
+                VALUES (?, ?, ?)
+                """,
+                usuario_id,
+                especialidad_id,
+                nombre_mostrado,
+            )
+        finally:
+            cursor.close()
 
 
 def _insertar_productos(conexion: pyodbc.Connection) -> int:
@@ -175,17 +260,27 @@ def _insertar_productos(conexion: pyodbc.Connection) -> int:
     insertados = 0
 
     for producto in PRODUCTOS_SEMILLA:
+        nombre, categoria, precio, stock, descripcion, emoji, imagen = producto
+        categoria_id = obtener_o_crear_id(
+            conexion, "categorias_producto", categoria
+        )
         cursor = conexion.cursor()
 
         try:
             cursor.execute(
                 """
                 INSERT INTO dbo.productos
-                    (nombre, categoria, precio, stock, descripcion, emoji,
+                    (nombre, categoria_id, precio, stock, descripcion, emoji,
                      imagen, activo)
                 VALUES (?, ?, ?, ?, ?, ?, ?, 1)
                 """,
-                *producto,
+                nombre,
+                categoria_id,
+                precio,
+                stock,
+                descripcion,
+                emoji,
+                imagen,
             )
             insertados += 1
         finally:
@@ -222,32 +317,81 @@ def _insertar_demo(conexion: pyodbc.Connection) -> bool:
         cursor.close()
 
     propietario_id = _obtener_id_usuario(conexion, "ana.perez@correo.com")
-    veterinario_id = _obtener_id_usuario(
+    mariana_id = _obtener_id_usuario(
         conexion, "mariana.pariona@veterinaria.com"
     )
+    alonso_id = _obtener_id_usuario(
+        conexion, "alonso.requena@veterinaria.com"
+    )
 
-    if propietario_id is None or veterinario_id is None:
+    if propietario_id is None or mariana_id is None or alonso_id is None:
         return False
+
+    doctores = {
+        "Dra. Mariana Pariona": mariana_id,
+        "Dr. Alonso Requena": alonso_id,
+    }
 
     hoy = date.today()
     mascota_ids: list[int] = []
 
     for mascota in MASCOTAS_DEMO:
+        (
+            nombre,
+            especie,
+            raza,
+            edad,
+            sexo,
+            peso,
+            microchip,
+            diagnostico,
+            cobertura,
+            foto,
+        ) = mascota
+
+        especie_id = obtener_id(conexion, "especies_codigo", especie)
+        cobertura_id = obtener_o_crear_id(
+            conexion, "planes_cobertura", cobertura
+        )
         cursor = conexion.cursor()
 
         try:
             cursor.execute(
                 """
                 INSERT INTO dbo.mascotas
-                    (usuario_id, nombre, especie, raza, edad, sexo, peso,
-                     microchip, diagnostico, cobertura, foto, activo)
+                    (usuario_id, nombre, especie_id, raza, edad, sexo, peso,
+                     microchip, cobertura_id, foto, activo)
                 OUTPUT INSERTED.id
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                 """,
                 propietario_id,
-                *mascota,
+                nombre,
+                especie_id,
+                raza,
+                edad,
+                sexo,
+                peso,
+                microchip,
+                cobertura_id,
+                foto,
             )
-            mascota_ids.append(cursor.fetchone()[0])
+            mascota_id = int(cursor.fetchone()[0])
+            mascota_ids.append(mascota_id)
+
+            if diagnostico:
+                cursor.execute(
+                    """
+                    INSERT INTO dbo.historial
+                        (usuario_id, mascota_id, veterinario_id, fecha, motivo,
+                         diagnostico)
+                    VALUES (?, ?, ?, ?, N'Diagnóstico registrado', ?)
+                    """,
+                    propietario_id,
+                    mascota_id,
+                    mariana_id,
+                    hoy,
+                    diagnostico,
+                )
         finally:
             cursor.close()
 
@@ -256,7 +400,6 @@ def _insertar_demo(conexion: pyodbc.Connection) -> bool:
     historial = (
         (
             simba_id,
-            "Simba",
             hoy - timedelta(days=18),
             "Dra. Mariana Pariona",
             "Consulta por sensibilidad en la piel",
@@ -266,7 +409,6 @@ def _insertar_demo(conexion: pyodbc.Connection) -> bool:
         ),
         (
             simba_id,
-            "Simba",
             hoy - timedelta(days=60),
             "Dra. Mariana Pariona",
             "Control post-operatorio",
@@ -276,7 +418,6 @@ def _insertar_demo(conexion: pyodbc.Connection) -> bool:
         ),
         (
             milo_id,
-            "Milo",
             hoy - timedelta(days=45),
             "Dr. Alonso Requena",
             "Chequeo general y desparasitación",
@@ -293,35 +434,36 @@ def _insertar_demo(conexion: pyodbc.Connection) -> bool:
             cursor.execute(
                 """
                 INSERT INTO dbo.historial
-                    (usuario_id, mascota_id, veterinario_id, mascota_nombre,
-                     fecha, doctor, motivo, diagnostico, tratamiento, receta)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (usuario_id, mascota_id, veterinario_id, fecha, motivo,
+                     diagnostico, tratamiento, receta)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 propietario_id,
                 registro[0],
-                veterinario_id,
+                doctores.get(registro[2], mariana_id),
                 registro[1],
-                registro[2],
                 registro[3],
                 registro[4],
                 registro[5],
                 registro[6],
-                registro[7],
             )
         finally:
             cursor.close()
 
+    sede_id = obtener_id(
+        conexion, "sedes", "Sede Central - San Carlos"
+    )
+    estado_confirmada = obtener_id(conexion, "estados_cita", "Confirmada")
+
     citas = (
         (
             simba_id,
-            "Simba",
             "Control dermatológico",
             hoy + timedelta(days=3),
             "09:30",
         ),
         (
             milo_id,
-            "Milo",
             "Vacunación anual",
             hoy + timedelta(days=10),
             "11:00",
@@ -335,22 +477,18 @@ def _insertar_demo(conexion: pyodbc.Connection) -> bool:
             cursor.execute(
                 """
                 INSERT INTO dbo.citas
-                    (usuario_id, mascota_id, veterinario_id, mascota_nombre,
-                     motivo, doctor, especialidad, fecha, hora, sede, direccion,
-                     estado)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Confirmada')
+                    (usuario_id, mascota_id, veterinario_id, motivo, fecha,
+                     hora, sede_id, estado_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 propietario_id,
                 cita[0],
-                veterinario_id,
+                mariana_id,
                 cita[1],
                 cita[2],
-                "Dra. Mariana Pariona",
-                "Medicina General",
                 cita[3],
-                cita[4],
-                "Sede Central - San Carlos",
-                "Av. Francisco Solano 640, Huancayo",
+                sede_id,
+                estado_confirmada,
             )
         finally:
             cursor.close()
@@ -358,7 +496,6 @@ def _insertar_demo(conexion: pyodbc.Connection) -> bool:
     vacunas = (
         (
             simba_id,
-            "Simba",
             "Rabia",
             "Vacuna",
             hoy - timedelta(days=300),
@@ -368,7 +505,6 @@ def _insertar_demo(conexion: pyodbc.Connection) -> bool:
         ),
         (
             milo_id,
-            "Milo",
             "Triple Felina",
             "Vacuna",
             hoy - timedelta(days=340),
@@ -379,18 +515,26 @@ def _insertar_demo(conexion: pyodbc.Connection) -> bool:
     )
 
     for vacuna in vacunas:
+        tipo_id = obtener_id(conexion, "tipos_registro", vacuna[2])
         cursor = conexion.cursor()
 
         try:
             cursor.execute(
                 """
                 INSERT INTO dbo.vacunas
-                    (usuario_id, mascota_id, mascota_nombre, nombre, tipo,
+                    (usuario_id, mascota_id, veterinario_id, nombre, tipo_id,
                      fecha_aplicacion, proxima_dosis, lote, observaciones)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 propietario_id,
-                *vacuna,
+                vacuna[0],
+                mariana_id,
+                vacuna[1],
+                tipo_id,
+                vacuna[3],
+                vacuna[4],
+                vacuna[5],
+                vacuna[6],
             )
         finally:
             cursor.close()
@@ -403,7 +547,7 @@ def _insertar_demo(conexion: pyodbc.Connection) -> bool:
             80.0,
             "Tarjeta",
             "Pagado",
-            "Simba",
+            simba_id,
         ),
         (
             "PAG-0002",
@@ -412,28 +556,117 @@ def _insertar_demo(conexion: pyodbc.Connection) -> bool:
             120.0,
             "Efectivo",
             "Pendiente",
-            "Milo",
+            milo_id,
         ),
     )
 
     for pago in pagos:
+        metodo_id = obtener_o_crear_id(conexion, "metodos_pago", pago[4])
+        estado_id = obtener_id(conexion, "estados_pago", pago[5])
         cursor = conexion.cursor()
 
         try:
             cursor.execute(
                 """
                 INSERT INTO dbo.pagos
-                    (usuario_id, codigo, concepto, fecha, monto, metodo, estado,
-                     mascota_nombre)
+                    (usuario_id, mascota_id, codigo, concepto, fecha, monto,
+                     metodo_id, estado_id)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 propietario_id,
-                *pago,
+                pago[6],
+                pago[0],
+                pago[1],
+                pago[2],
+                pago[3],
+                metodo_id,
+                estado_id,
             )
         finally:
             cursor.close()
 
     return True
+
+
+def _migrar_detalle_pagos(conexion: pyodbc.Connection) -> int:
+    """Convierte las compras históricas ('Nx Producto') en pago_detalle.
+
+    Es una migración de mejor esfuerzo: los nombres de producto deben seguir
+    existiendo en el catálogo. Las líneas que no se reconocen se omiten.
+    """
+    cursor = conexion.cursor()
+
+    try:
+        cursor.execute(
+            """
+            SELECT p.id, p.concepto
+            FROM dbo.pagos p
+            WHERE p.concepto LIKE N'Compra de tienda:%'
+              AND NOT EXISTS (
+                  SELECT 1 FROM dbo.pago_detalle d WHERE d.pago_id = p.id
+              )
+            """
+        )
+        pendientes = cursor.fetchall()
+    finally:
+        cursor.close()
+
+    migrados = 0
+
+    for pago_id, concepto in pendientes:
+        texto = concepto.split(":", 1)[1] if ":" in concepto else ""
+        lineas: list[tuple[int, int, float]] = []
+
+        for parte in texto.split(","):
+            coincidencia = re.match(
+                r"^\s*(\d+)\s*x\s*(.+?)\s*$", parte, re.IGNORECASE
+            )
+            if not coincidencia:
+                continue
+
+            cantidad = int(coincidencia.group(1))
+            nombre = coincidencia.group(2)
+
+            cursor = conexion.cursor()
+
+            try:
+                cursor.execute(
+                    "SELECT TOP 1 id, precio FROM dbo.productos "
+                    "WHERE nombre = ? ORDER BY id",
+                    nombre,
+                )
+                producto = cursor.fetchone()
+            finally:
+                cursor.close()
+
+            if producto is None:
+                continue
+
+            lineas.append((int(producto[0]), cantidad, float(producto[1])))
+
+        for producto_id, cantidad, precio in lineas:
+            cursor = conexion.cursor()
+
+            try:
+                cursor.execute(
+                    """
+                    INSERT INTO dbo.pago_detalle
+                        (pago_id, producto_id, cantidad, precio_unitario)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    pago_id,
+                    producto_id,
+                    cantidad,
+                    precio,
+                )
+                migrados += 1
+            except pyodbc.IntegrityError:
+                # Línea duplicada: ya fue migrada.
+                continue
+            finally:
+                cursor.close()
+
+    return migrados
 
 
 def _crear_base_si_no_existe(conexion: pyodbc.Connection, base: str) -> None:
@@ -461,6 +694,7 @@ def _crear_base_si_no_existe(conexion: pyodbc.Connection, base: str) -> None:
 def inicializar_base_datos() -> int:
     """Crea/verifica la base y devuelve cuántos usuarios de prueba insertó."""
     base = _validar_nombre_base()
+    sql_bootstrap = RUTA_BOOTSTRAP.read_text(encoding="utf-8")
     sql = RUTA_SQL.read_text(encoding="utf-8")
 
     # autocommit=True: CREATE DATABASE no puede ejecutarse dentro
@@ -480,15 +714,28 @@ def inicializar_base_datos() -> int:
     )
 
     try:
-        _ejecutar_bloques(conexion, sql)
+        # 1) Catálogos mínimos, usuarios con rol_id y tabla de veterinarios.
+        _ejecutar_bloques(conexion, sql_bootstrap)
+
+        # 2) Usuarios y perfiles de veterinarios (antes de migrar citas e
+        #    historial, para que los nombres de doctores se resuelvan).
         insertados = _insertar_usuarios_prueba(conexion)
         _asignar_roles(conexion)
+        _seed_veterinarios(conexion)
+
+        # 3) Esquema normalizado + migración de datos existentes.
+        _ejecutar_bloques(conexion, sql)
+
+        # 4) Semillas y migración de comprobantes históricos.
         productos = _insertar_productos(conexion)
         demo = _insertar_demo(conexion)
+        detalles = _migrar_detalle_pagos(conexion)
+
         logger.info(
-            "Semillas: %s usuarios, %s productos, demo=%s",
+            "Semillas: %s usuarios, %s productos, %s líneas de pago, demo=%s",
             insertados,
             productos,
+            detalles,
             demo,
         )
         return insertados

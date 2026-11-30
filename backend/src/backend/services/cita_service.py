@@ -6,12 +6,12 @@ from ..models.cita_model import Cita
 from ..models.usuario_model import Usuario
 from ..repositories.cita_repository import CitaRepository
 from ..repositories.mascota_repository import MascotaRepository
+from ..repositories.veterinario_repository import VeterinarioRepository
 from ..schemas.cita_esquema import CitaActualizar, CitaCrear
-from .alcance import nombre_completo, usuario_filtro
+from .alcance import usuario_filtro
 
 SEDE_PREDETERMINADA = "Sede Central - San Carlos"
-DIRECCION_PREDETERMINADA = "Av. San Carlos 123"
-ESPECIALIDAD_PREDETERMINADA = "Medicina General"
+DIRECCION_PREDETERMINADA = "Av. Francisco Solano 640, Huancayo"
 
 
 class CitaService:
@@ -19,9 +19,11 @@ class CitaService:
         self,
         cita_repositorio: CitaRepository,
         mascota_repositorio: MascotaRepository,
+        veterinario_repositorio: VeterinarioRepository,
     ):
         self.cita_repositorio = cita_repositorio
         self.mascota_repositorio = mascota_repositorio
+        self.veterinario_repositorio = veterinario_repositorio
 
     def listar(
         self,
@@ -55,13 +57,18 @@ class CitaService:
                 detail="Mascota no encontrada",
             )
 
-        doctor = datos.doctor or nombre_completo(usuario)
+        veterinario_id = (
+            datos.veterinario_id
+            or self.veterinario_repositorio.resolver_id_por_nombre(datos.doctor)
+        )
+
+        if veterinario_id is None and usuario.rol == "veterinario":
+            veterinario_id = usuario.id
 
         return self.cita_repositorio.crear(
             datos,
             usuario_id=mascota.usuario_id or usuario.id,
-            mascota_nombre=mascota.nombre,
-            especialidad=ESPECIALIDAD_PREDETERMINADA,
+            veterinario_id=veterinario_id,
             sede=SEDE_PREDETERMINADA,
             direccion=DIRECCION_PREDETERMINADA,
         )
@@ -77,7 +84,15 @@ class CitaService:
                 detail="Cita no encontrada",
             )
 
-        actualizada = self.cita_repositorio.actualizar(cita_id, datos)
+        veterinario_id = (
+            datos.veterinario_id
+            or self.veterinario_repositorio.resolver_id_por_nombre(datos.doctor)
+            or cita.veterinario_id
+        )
+
+        actualizada = self.cita_repositorio.actualizar(
+            cita_id, datos, veterinario_id
+        )
 
         if not actualizada:
             raise HTTPException(

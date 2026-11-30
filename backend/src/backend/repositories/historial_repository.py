@@ -4,9 +4,17 @@ from ..models.historial_model import Historial
 from ..schemas.historial_esquema import HistorialActualizar, HistorialCrear
 
 COLUMNAS_HISTORIAL = (
-    "id, usuario_id, mascota_id, veterinario_id, mascota_nombre, fecha, doctor, "
-    "motivo, diagnostico, tratamiento, receta, creado_en"
+    "h.id, h.usuario_id, h.mascota_id, h.veterinario_id, "
+    "m.nombre AS mascota_nombre, h.fecha, v.nombre_mostrado AS doctor, "
+    "h.motivo, h.diagnostico, h.tratamiento, h.receta, h.creado_en"
 )
+
+CONSULTA_BASE = f"""
+    SELECT {COLUMNAS_HISTORIAL}
+    FROM dbo.historial h
+    JOIN dbo.mascotas m ON m.id = h.mascota_id
+    LEFT JOIN dbo.veterinarios v ON v.usuario_id = h.veterinario_id
+"""
 
 
 def _fila_a_historial(fila: pyodbc.Row) -> Historial:
@@ -35,18 +43,18 @@ class HistorialRepository:
         usuario_id: int | None = None,
         mascota_id: int | None = None,
     ) -> list[Historial]:
-        consulta = f"SELECT {COLUMNAS_HISTORIAL} FROM historial WHERE 1 = 1"
+        consulta = f"{CONSULTA_BASE} WHERE 1 = 1"
         parametros: list[object] = []
 
         if usuario_id is not None:
-            consulta += " AND usuario_id = ?"
+            consulta += " AND h.usuario_id = ?"
             parametros.append(usuario_id)
 
         if mascota_id is not None:
-            consulta += " AND mascota_id = ?"
+            consulta += " AND h.mascota_id = ?"
             parametros.append(mascota_id)
 
-        consulta += " ORDER BY fecha DESC, id DESC"
+        consulta += " ORDER BY h.fecha DESC, h.id DESC"
 
         cursor = self.conexion.cursor()
 
@@ -61,11 +69,11 @@ class HistorialRepository:
     def obtener(
         self, historial_id: int, usuario_id: int | None = None
     ) -> Historial | None:
-        consulta = f"SELECT {COLUMNAS_HISTORIAL} FROM historial WHERE id = ?"
+        consulta = f"{CONSULTA_BASE} WHERE h.id = ?"
         parametros: list[object] = [historial_id]
 
         if usuario_id is not None:
-            consulta += " AND usuario_id = ?"
+            consulta += " AND h.usuario_id = ?"
             parametros.append(usuario_id)
 
         cursor = self.conexion.cursor()
@@ -82,29 +90,23 @@ class HistorialRepository:
         self,
         datos: HistorialCrear,
         usuario_id: int,
-        mascota_nombre: str,
         veterinario_id: int | None,
-        doctor: str | None,
     ) -> Historial:
-        consulta = f"""
-            INSERT INTO historial
-                (usuario_id, mascota_id, veterinario_id, mascota_nombre, fecha,
-                 doctor, motivo, diagnostico, tratamiento, receta)
-            OUTPUT INSERTED.{COLUMNAS_HISTORIAL.replace(", ", ", INSERTED.")}
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """
-
         cursor = self.conexion.cursor()
 
         try:
             cursor.execute(
-                consulta,
+                """
+                INSERT INTO dbo.historial
+                    (usuario_id, mascota_id, veterinario_id, fecha, motivo,
+                     diagnostico, tratamiento, receta)
+                OUTPUT INSERTED.id
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
                 usuario_id,
                 datos.mascota_id,
                 veterinario_id,
-                mascota_nombre,
                 datos.fecha,
-                doctor,
                 datos.motivo,
                 datos.diagnostico,
                 datos.tratamiento,
@@ -117,43 +119,50 @@ class HistorialRepository:
         if fila is None:
             raise RuntimeError("No se pudo recuperar el registro de historial")
 
-        return _fila_a_historial(fila)
+        historial = self.obtener(int(fila[0]))
+        if historial is None:
+            raise RuntimeError("No se pudo recuperar el registro de historial")
+
+        return historial
 
     def actualizar(
-        self, historial_id: int, datos: HistorialActualizar
+        self,
+        historial_id: int,
+        datos: HistorialActualizar,
+        veterinario_id: int | None,
     ) -> Historial | None:
-        consulta = f"""
-            UPDATE historial
-            SET fecha = ?, doctor = ?, motivo = ?, diagnostico = ?,
-                tratamiento = ?, receta = ?
-            OUTPUT INSERTED.{COLUMNAS_HISTORIAL.replace(", ", ", INSERTED.")}
-            WHERE id = ?
-        """
-
         cursor = self.conexion.cursor()
 
         try:
             cursor.execute(
-                consulta,
+                """
+                UPDATE dbo.historial
+                SET fecha = ?, veterinario_id = ?, motivo = ?,
+                    diagnostico = ?, tratamiento = ?, receta = ?
+                WHERE id = ?
+                """,
                 datos.fecha,
-                datos.doctor,
+                veterinario_id,
                 datos.motivo,
                 datos.diagnostico,
                 datos.tratamiento,
                 datos.receta,
                 historial_id,
             )
-            fila = cursor.fetchone()
+            filas = cursor.rowcount
         finally:
             cursor.close()
 
-        return _fila_a_historial(fila) if fila else None
+        if filas == 0:
+            return None
+
+        return self.obtener(historial_id)
 
     def eliminar(self, historial_id: int) -> bool:
         cursor = self.conexion.cursor()
 
         try:
-            cursor.execute("DELETE FROM historial WHERE id = ?", historial_id)
+            cursor.execute("DELETE FROM dbo.historial WHERE id = ?", historial_id)
             filas = cursor.rowcount
         finally:
             cursor.close()

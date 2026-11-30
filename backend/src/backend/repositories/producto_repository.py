@@ -2,10 +2,16 @@ import pyodbc
 
 from ..models.producto_model import Producto
 from ..schemas.producto_esquema import ProductoActualizar, ProductoCrear
+from .catalogos import obtener_o_crear_id
 
 COLUMNAS_PRODUCTO = (
-    "id, nombre, categoria, precio, stock, descripcion, emoji, imagen, activo, "
-    "creado_en"
+    "p.id, p.nombre, c.nombre AS categoria, p.precio, p.stock, "
+    "p.descripcion, p.emoji, p.imagen, p.activo, p.creado_en"
+)
+
+CONSULTA_BASE = (
+    f"SELECT {COLUMNAS_PRODUCTO} FROM dbo.productos p "
+    "JOIN dbo.categorias_producto c ON c.id = p.categoria_id"
 )
 
 
@@ -29,12 +35,12 @@ class ProductoRepository:
         self.conexion = conexion
 
     def listar(self, incluir_inactivos: bool = False) -> list[Producto]:
-        consulta = f"SELECT {COLUMNAS_PRODUCTO} FROM productos"
+        consulta = CONSULTA_BASE
 
         if not incluir_inactivos:
-            consulta += " WHERE activo = 1"
+            consulta += " WHERE p.activo = 1"
 
-        consulta += " ORDER BY nombre"
+        consulta += " ORDER BY p.nombre"
 
         cursor = self.conexion.cursor()
 
@@ -51,7 +57,7 @@ class ProductoRepository:
 
         try:
             cursor.execute(
-                f"SELECT {COLUMNAS_PRODUCTO} FROM productos WHERE id = ?",
+                f"{CONSULTA_BASE} WHERE p.id = ?",
                 producto_id,
             )
             fila = cursor.fetchone()
@@ -61,20 +67,23 @@ class ProductoRepository:
         return _fila_a_producto(fila) if fila else None
 
     def crear(self, datos: ProductoCrear) -> Producto:
-        consulta = f"""
-            INSERT INTO productos
-                (nombre, categoria, precio, stock, descripcion, emoji, imagen, activo)
-            OUTPUT INSERTED.{COLUMNAS_PRODUCTO.replace(", ", ", INSERTED.")}
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1)
-        """
+        categoria_id = obtener_o_crear_id(
+            self.conexion, "categorias_producto", datos.categoria
+        )
 
         cursor = self.conexion.cursor()
 
         try:
             cursor.execute(
-                consulta,
+                """
+                INSERT INTO dbo.productos
+                    (nombre, categoria_id, precio, stock, descripcion, emoji,
+                     imagen, activo)
+                OUTPUT INSERTED.id
+                VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+                """,
                 datos.nombre,
-                datos.categoria,
+                categoria_id,
                 datos.precio,
                 datos.stock,
                 datos.descripcion,
@@ -88,26 +97,31 @@ class ProductoRepository:
         if fila is None:
             raise RuntimeError("No se pudo recuperar el producto creado")
 
-        return _fila_a_producto(fila)
+        producto = self.obtener(int(fila[0]))
+        if producto is None:
+            raise RuntimeError("No se pudo recuperar el producto creado")
+
+        return producto
 
     def actualizar(
         self, producto_id: int, datos: ProductoActualizar
     ) -> Producto | None:
-        consulta = f"""
-            UPDATE productos
-            SET nombre = ?, categoria = ?, precio = ?, stock = ?,
-                descripcion = ?, emoji = ?, imagen = ?
-            OUTPUT INSERTED.{COLUMNAS_PRODUCTO.replace(", ", ", INSERTED.")}
-            WHERE id = ?
-        """
+        categoria_id = obtener_o_crear_id(
+            self.conexion, "categorias_producto", datos.categoria
+        )
 
         cursor = self.conexion.cursor()
 
         try:
             cursor.execute(
-                consulta,
+                """
+                UPDATE dbo.productos
+                SET nombre = ?, categoria_id = ?, precio = ?, stock = ?,
+                    descripcion = ?, emoji = ?, imagen = ?
+                WHERE id = ?
+                """,
                 datos.nombre,
-                datos.categoria,
+                categoria_id,
                 datos.precio,
                 datos.stock,
                 datos.descripcion,
@@ -115,11 +129,14 @@ class ProductoRepository:
                 datos.imagen,
                 producto_id,
             )
-            fila = cursor.fetchone()
+            filas = cursor.rowcount
         finally:
             cursor.close()
 
-        return _fila_a_producto(fila) if fila else None
+        if filas == 0:
+            return None
+
+        return self.obtener(producto_id)
 
     def eliminar(self, producto_id: int) -> bool:
         """Baja lógica para no romper comprobantes históricos."""
@@ -127,7 +144,7 @@ class ProductoRepository:
 
         try:
             cursor.execute(
-                "UPDATE productos SET activo = 0 WHERE id = ? AND activo = 1",
+                "UPDATE dbo.productos SET activo = 0 WHERE id = ? AND activo = 1",
                 producto_id,
             )
             filas = cursor.rowcount
@@ -143,7 +160,7 @@ class ProductoRepository:
         try:
             cursor.execute(
                 """
-                UPDATE productos
+                UPDATE dbo.productos
                 SET stock = stock - ?
                 WHERE id = ? AND activo = 1 AND stock >= ?
                 """,

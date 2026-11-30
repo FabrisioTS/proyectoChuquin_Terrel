@@ -6,6 +6,7 @@ from ..database.conection import get_db
 from ..models.usuario_model import Usuario
 from ..repositories.historial_repository import HistorialRepository
 from ..repositories.mascota_repository import MascotaRepository
+from ..repositories.veterinario_repository import VeterinarioRepository
 from ..schemas.historial_esquema import HistorialRespuesta
 from ..schemas.mascota_esquema import (
     MascotaActualizar,
@@ -91,6 +92,8 @@ def listar_historial_de_mascota(
     conexion: pyodbc.Connection = Depends(get_db),
 ):
     servicio = HistorialService(
-        HistorialRepository(conexion), MascotaRepository(conexion)
+        HistorialRepository(conexion),
+        MascotaRepository(conexion),
+        VeterinarioRepository(conexion),
     )
     return servicio.listar_por_mascota(usuario, mascota_id)

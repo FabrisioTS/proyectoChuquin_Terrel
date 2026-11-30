@@ -2,11 +2,18 @@ import pyodbc
 
 from ..models.configuracion_model import Configuracion
 from ..schemas.configuracion_esquema import ConfiguracionActualizar
+from .catalogos import obtener_o_crear_sede
 
 COLUMNAS_CONFIGURACION = (
-    "usuario_id, sede, notificaciones_citas, notificaciones_vacunas, "
-    "notificaciones_pagos, actualizado_en"
+    "c.usuario_id, s.nombre AS sede, c.notificaciones_citas, "
+    "c.notificaciones_vacunas, c.notificaciones_pagos, c.actualizado_en"
 )
+
+CONSULTA_BASE = f"""
+    SELECT {COLUMNAS_CONFIGURACION}
+    FROM dbo.configuracion_usuario c
+    LEFT JOIN dbo.sedes s ON s.id = c.sede_id
+"""
 
 
 def _fila_a_configuracion(fila: pyodbc.Row) -> Configuracion:
@@ -29,8 +36,7 @@ class ConfiguracionRepository:
 
         try:
             cursor.execute(
-                f"SELECT {COLUMNAS_CONFIGURACION} FROM configuracion_usuario "
-                "WHERE usuario_id = ?",
+                f"{CONSULTA_BASE} WHERE c.usuario_id = ?",
                 usuario_id,
             )
             fila = cursor.fetchone()
@@ -43,19 +49,21 @@ class ConfiguracionRepository:
         self, usuario_id: int, datos: ConfiguracionActualizar
     ) -> Configuracion:
         """Upsert: crea la fila la primera vez y actualiza en las siguientes."""
-        consulta = f"""
-            MERGE configuracion_usuario AS destino
+        sede_id = obtener_o_crear_sede(self.conexion, datos.sede)
+
+        consulta = """
+            MERGE dbo.configuracion_usuario AS destino
             USING (SELECT ? AS usuario_id) AS origen
             ON destino.usuario_id = origen.usuario_id
             WHEN MATCHED THEN
-                UPDATE SET sede = ?, notificaciones_citas = ?,
+                UPDATE SET sede_id = ?, notificaciones_citas = ?,
                            notificaciones_vacunas = ?, notificaciones_pagos = ?,
                            actualizado_en = SYSUTCDATETIME()
             WHEN NOT MATCHED THEN
-                INSERT (usuario_id, sede, notificaciones_citas,
+                INSERT (usuario_id, sede_id, notificaciones_citas,
                         notificaciones_vacunas, notificaciones_pagos)
                 VALUES (?, ?, ?, ?, ?)
-            OUTPUT INSERTED.{COLUMNAS_CONFIGURACION.replace(", ", ", INSERTED.")};
+            OUTPUT INSERTED.usuario_id;
         """
 
         cursor = self.conexion.cursor()
@@ -64,12 +72,12 @@ class ConfiguracionRepository:
             cursor.execute(
                 consulta,
                 usuario_id,
-                datos.sede,
+                sede_id,
                 datos.notificaciones_citas,
                 datos.notificaciones_vacunas,
                 datos.notificaciones_pagos,
                 usuario_id,
-                datos.sede,
+                sede_id,
                 datos.notificaciones_citas,
                 datos.notificaciones_vacunas,
                 datos.notificaciones_pagos,
@@ -81,4 +89,8 @@ class ConfiguracionRepository:
         if fila is None:
             raise RuntimeError("No se pudo guardar la configuración")
 
-        return _fila_a_configuracion(fila)
+        configuracion = self.obtener(usuario_id)
+        if configuracion is None:
+            raise RuntimeError("No se pudo guardar la configuración")
+
+        return configuracion

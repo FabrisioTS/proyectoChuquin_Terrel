@@ -2,11 +2,29 @@ import pyodbc
 
 from ..models.mascota_model import Mascota
 from ..schemas.mascota_esquema import MascotaActualizar, MascotaCrear
+from .catalogos import obtener_id, obtener_o_crear_id
 
 COLUMNAS_MASCOTA = (
-    "id, usuario_id, nombre, especie, raza, edad, sexo, peso, microchip, "
-    "diagnostico, cobertura, foto, activo, creado_en"
+    "m.id, m.usuario_id, m.nombre, e.codigo AS especie, m.raza, m.edad, "
+    "m.sexo, m.peso, m.microchip, d.diagnostico, pc.nombre AS cobertura, "
+    "m.foto, m.activo, m.creado_en"
 )
+
+# El diagnóstico vigente se lee del historial clínico (última entrada).
+CONSULTA_BASE = f"""
+    SELECT {COLUMNAS_MASCOTA}
+    FROM dbo.mascotas m
+    JOIN dbo.especies e ON e.id = m.especie_id
+    LEFT JOIN dbo.planes_cobertura pc ON pc.id = m.cobertura_id
+    OUTER APPLY (
+        SELECT TOP 1 h.diagnostico
+        FROM dbo.historial h
+        WHERE h.mascota_id = m.id
+          AND h.diagnostico IS NOT NULL
+          AND LTRIM(RTRIM(h.diagnostico)) <> ''
+        ORDER BY h.fecha DESC, h.id DESC
+    ) d
+"""
 
 
 def _fila_a_mascota(fila: pyodbc.Row) -> Mascota:
@@ -32,15 +50,62 @@ class MascotaRepository:
     def __init__(self, conexion: pyodbc.Connection):
         self.conexion = conexion
 
+    def _especie_id(self, codigo: str | None) -> int:
+        especie_id = obtener_id(self.conexion, "especies_codigo", codigo)
+        if especie_id is None:
+            especie_id = obtener_id(self.conexion, "especies_codigo", "OTRO")
+        if especie_id is None:
+            raise RuntimeError(f"Especie no configurada: {codigo!r}")
+        return especie_id
+
+    def _registrar_diagnostico(
+        self, mascota_id: int, usuario_id: int | None, diagnostico: str | None
+    ) -> None:
+        """Guarda el diagnóstico como una entrada nueva del historial."""
+        if diagnostico is None:
+            return
+
+        texto = diagnostico.strip()
+        if not texto:
+            return
+
+        cursor = self.conexion.cursor()
+
+        try:
+            cursor.execute(
+                "SELECT TOP 1 diagnostico FROM dbo.historial "
+                "WHERE mascota_id = ? ORDER BY fecha DESC, id DESC",
+                mascota_id,
+            )
+            fila = cursor.fetchone()
+
+            if fila and (fila[0] or "").strip() == texto:
+                return
+
+            cursor.execute(
+                """
+                INSERT INTO dbo.historial
+                    (usuario_id, mascota_id, veterinario_id, fecha, motivo,
+                     diagnostico)
+                VALUES (?, ?, NULL, CAST(GETDATE() AS DATE),
+                        N'Diagnóstico registrado', ?)
+                """,
+                usuario_id,
+                mascota_id,
+                texto,
+            )
+        finally:
+            cursor.close()
+
     def listar(self, usuario_id: int | None = None) -> list[Mascota]:
-        consulta = f"SELECT {COLUMNAS_MASCOTA} FROM mascotas WHERE activo = 1"
+        consulta = f"{CONSULTA_BASE} WHERE m.activo = 1"
         parametros: list[object] = []
 
         if usuario_id is not None:
-            consulta += " AND usuario_id = ?"
+            consulta += " AND m.usuario_id = ?"
             parametros.append(usuario_id)
 
-        consulta += " ORDER BY nombre"
+        consulta += " ORDER BY m.nombre"
 
         cursor = self.conexion.cursor()
 
@@ -52,14 +117,14 @@ class MascotaRepository:
 
         return [_fila_a_mascota(fila) for fila in filas]
 
-    def obtener(self, mascota_id: int, usuario_id: int | None = None) -> Mascota | None:
-        consulta = (
-            f"SELECT {COLUMNAS_MASCOTA} FROM mascotas WHERE id = ? AND activo = 1"
-        )
+    def obtener(
+        self, mascota_id: int, usuario_id: int | None = None
+    ) -> Mascota | None:
+        consulta = f"{CONSULTA_BASE} WHERE m.id = ? AND m.activo = 1"
         parametros: list[object] = [mascota_id]
 
         if usuario_id is not None:
-            consulta += " AND usuario_id = ?"
+            consulta += " AND m.usuario_id = ?"
             parametros.append(usuario_id)
 
         cursor = self.conexion.cursor()
@@ -72,15 +137,36 @@ class MascotaRepository:
 
         return _fila_a_mascota(fila) if fila else None
 
+    def buscar_por_nombre(self, nombre: str) -> Mascota | None:
+        """Resuelve una mascota por nombre exacto (para comprobantes de pago)."""
+        if not nombre:
+            return None
+
+        cursor = self.conexion.cursor()
+
+        try:
+            cursor.execute(
+                f"{CONSULTA_BASE} WHERE m.nombre = ? ORDER BY m.id",
+                nombre.strip(),
+            )
+            fila = cursor.fetchone()
+        finally:
+            cursor.close()
+
+        return _fila_a_mascota(fila) if fila else None
+
     def crear(self, datos: MascotaCrear, usuario_id: int) -> Mascota:
-        consulta = f"""
-            INSERT INTO mascotas
-                (usuario_id, nombre, especie, raza, edad, sexo, peso, microchip,
-                 diagnostico, cobertura, foto, activo)
-            OUTPUT INSERTED.{COLUMNAS_MASCOTA.replace(", ", ", INSERTED.")}
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+        consulta = """
+            INSERT INTO dbo.mascotas
+                (usuario_id, nombre, especie_id, raza, edad, sexo, peso,
+                 microchip, cobertura_id, foto, activo)
+            OUTPUT INSERTED.id
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
         """
 
+        cobertura_id = obtener_o_crear_id(
+            self.conexion, "planes_cobertura", datos.cobertura
+        )
         cursor = self.conexion.cursor()
 
         try:
@@ -88,14 +174,13 @@ class MascotaRepository:
                 consulta,
                 usuario_id,
                 datos.nombre,
-                datos.especie,
+                self._especie_id(datos.especie),
                 datos.raza,
                 datos.edad,
                 datos.sexo,
                 datos.peso,
                 datos.microchip,
-                datos.diagnostico,
-                datos.cobertura,
+                cobertura_id,
                 datos.foto,
             )
             fila = cursor.fetchone()
@@ -105,28 +190,39 @@ class MascotaRepository:
         if fila is None:
             raise RuntimeError("No se pudo recuperar la mascota creada")
 
-        return _fila_a_mascota(fila)
+        mascota_id = int(fila[0])
+        self._registrar_diagnostico(mascota_id, usuario_id, datos.diagnostico)
+
+        mascota = self.obtener(mascota_id)
+        if mascota is None:
+            raise RuntimeError("No se pudo recuperar la mascota creada")
+
+        return mascota
 
     def actualizar(
-        self, mascota_id: int, datos: MascotaActualizar, usuario_id: int | None = None
+        self,
+        mascota_id: int,
+        datos: MascotaActualizar,
+        usuario_id: int | None = None,
     ) -> Mascota | None:
-        consulta = f"""
-            UPDATE mascotas
-            SET nombre = ?, especie = ?, raza = ?, edad = ?, sexo = ?, peso = ?,
-                microchip = ?, diagnostico = ?, cobertura = ?, foto = ?
-            OUTPUT INSERTED.{COLUMNAS_MASCOTA.replace(", ", ", INSERTED.")}
+        consulta = """
+            UPDATE dbo.mascotas
+            SET nombre = ?, especie_id = ?, raza = ?, edad = ?, sexo = ?,
+                peso = ?, microchip = ?, cobertura_id = ?, foto = ?
             WHERE id = ? AND activo = 1
         """
+        cobertura_id = obtener_o_crear_id(
+            self.conexion, "planes_cobertura", datos.cobertura
+        )
         parametros: list[object] = [
             datos.nombre,
-            datos.especie,
+            self._especie_id(datos.especie),
             datos.raza,
             datos.edad,
             datos.sexo,
             datos.peso,
             datos.microchip,
-            datos.diagnostico,
-            datos.cobertura,
+            cobertura_id,
             datos.foto,
             mascota_id,
         ]
@@ -139,15 +235,20 @@ class MascotaRepository:
 
         try:
             cursor.execute(consulta, parametros)
-            fila = cursor.fetchone()
+            filas = cursor.rowcount
         finally:
             cursor.close()
 
-        return _fila_a_mascota(fila) if fila else None
+        if filas == 0:
+            return None
+
+        self._registrar_diagnostico(mascota_id, usuario_id, datos.diagnostico)
+
+        return self.obtener(mascota_id)
 
     def eliminar(self, mascota_id: int, usuario_id: int | None = None) -> bool:
         """Baja lógica: conserva el historial clínico asociado."""
-        consulta = "UPDATE mascotas SET activo = 0 WHERE id = ? AND activo = 1"
+        consulta = "UPDATE dbo.mascotas SET activo = 0 WHERE id = ? AND activo = 1"
         parametros: list[object] = [mascota_id]
 
         if usuario_id is not None:

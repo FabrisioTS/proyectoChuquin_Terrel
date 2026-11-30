@@ -8,6 +8,7 @@ from ..database.conection import get_db
 from ..models.usuario_model import Usuario
 from ..repositories.cita_repository import CitaRepository
 from ..repositories.mascota_repository import MascotaRepository
+from ..repositories.veterinario_repository import VeterinarioRepository
 from ..schemas.cita_esquema import (
     CitaActualizar,
     CitaCrear,
@@ -28,7 +29,11 @@ def listar_citas(
     usuario: Usuario = Depends(get_current_user),
     conexion: pyodbc.Connection = Depends(get_db),
 ):
-    servicio = CitaService(CitaRepository(conexion), MascotaRepository(conexion))
+    servicio = CitaService(
+        CitaRepository(conexion),
+        MascotaRepository(conexion),
+        VeterinarioRepository(conexion),
+    )
     return servicio.listar(usuario, desde, hasta)
 
 
@@ -40,7 +45,11 @@ def obtener_cita(
     usuario: Usuario = Depends(get_current_user),
     conexion: pyodbc.Connection = Depends(get_db),
 ):
-    servicio = CitaService(CitaRepository(conexion), MascotaRepository(conexion))
+    servicio = CitaService(
+        CitaRepository(conexion),
+        MascotaRepository(conexion),
+        VeterinarioRepository(conexion),
+    )
     return servicio.obtener(usuario, cita_id)
 
 
@@ -52,7 +61,11 @@ def crear_cita(
     usuario: Usuario = Depends(get_current_user),
     conexion: pyodbc.Connection = Depends(get_db),
 ):
-    servicio = CitaService(CitaRepository(conexion), MascotaRepository(conexion))
+    servicio = CitaService(
+        CitaRepository(conexion),
+        MascotaRepository(conexion),
+        VeterinarioRepository(conexion),
+    )
     return servicio.crear(usuario, datos)
 
 
@@ -65,7 +78,11 @@ def actualizar_cita(
     usuario: Usuario = Depends(get_current_user),
     conexion: pyodbc.Connection = Depends(get_db),
 ):
-    servicio = CitaService(CitaRepository(conexion), MascotaRepository(conexion))
+    servicio = CitaService(
+        CitaRepository(conexion),
+        MascotaRepository(conexion),
+        VeterinarioRepository(conexion),
+    )
     return servicio.actualizar(usuario, cita_id, datos)
 
 
@@ -80,7 +97,11 @@ def cambiar_estado_cita(
     usuario: Usuario = Depends(get_current_user),
     conexion: pyodbc.Connection = Depends(get_db),
 ):
-    servicio = CitaService(CitaRepository(conexion), MascotaRepository(conexion))
+    servicio = CitaService(
+        CitaRepository(conexion),
+        MascotaRepository(conexion),
+        VeterinarioRepository(conexion),
+    )
     return servicio.cambiar_estado(usuario, cita_id, datos.estado)
 
 
@@ -90,5 +111,9 @@ def eliminar_cita(
     usuario: Usuario = Depends(get_current_user),
     conexion: pyodbc.Connection = Depends(get_db),
 ):
-    servicio = CitaService(CitaRepository(conexion), MascotaRepository(conexion))
+    servicio = CitaService(
+        CitaRepository(conexion),
+        MascotaRepository(conexion),
+        VeterinarioRepository(conexion),
+    )
     return servicio.eliminar(usuario, cita_id)

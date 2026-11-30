@@ -34,7 +34,7 @@ class VacunaService:
         return self.vacuna_repositorio.crear(
             datos,
             usuario_id=mascota.usuario_id or usuario.id,
-            mascota_nombre=mascota.nombre,
+            veterinario_id=usuario.id,
         )
 
     def actualizar(
