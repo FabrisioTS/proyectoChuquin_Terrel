@@ -11,6 +11,7 @@ class HistorialCrear(BaseModel):
     diagnostico: str | None = Field(default=None, max_length=500)
     tratamiento: str | None = Field(default=None, max_length=500)
     receta: str | None = Field(default=None, max_length=1000)
+    veterinario_id: int | None = None
 
 
 class HistorialActualizar(BaseModel):
@@ -20,6 +21,7 @@ class HistorialActualizar(BaseModel):
     diagnostico: str | None = Field(default=None, max_length=500)
     tratamiento: str | None = Field(default=None, max_length=500)
     receta: str | None = Field(default=None, max_length=1000)
+    veterinario_id: int | None = None
 
 
 class HistorialRespuesta(BaseModel):

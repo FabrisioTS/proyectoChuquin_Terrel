@@ -6,6 +6,7 @@ from ..database.conection import get_db
 from ..models.usuario_model import Usuario
 from ..repositories.historial_repository import HistorialRepository
 from ..repositories.mascota_repository import MascotaRepository
+from ..repositories.veterinario_repository import VeterinarioRepository
 from ..schemas.historial_esquema import (
     HistorialActualizar,
     HistorialCrear,
@@ -24,7 +25,9 @@ def listar_historial(
     conexion: pyodbc.Connection = Depends(get_db),
 ):
     servicio = HistorialService(
-        HistorialRepository(conexion), MascotaRepository(conexion)
+        HistorialRepository(conexion),
+        MascotaRepository(conexion),
+        VeterinarioRepository(conexion),
     )
     return servicio.listar(usuario)
 
@@ -40,7 +43,9 @@ def obtener_historial(
     conexion: pyodbc.Connection = Depends(get_db),
 ):
     servicio = HistorialService(
-        HistorialRepository(conexion), MascotaRepository(conexion)
+        HistorialRepository(conexion),
+        MascotaRepository(conexion),
+        VeterinarioRepository(conexion),
     )
     return servicio.obtener(usuario, historial_id)
 
@@ -56,7 +61,9 @@ def crear_historial(
     conexion: pyodbc.Connection = Depends(get_db),
 ):
     servicio = HistorialService(
-        HistorialRepository(conexion), MascotaRepository(conexion)
+        HistorialRepository(conexion),
+        MascotaRepository(conexion),
+        VeterinarioRepository(conexion),
     )
     return servicio.crear(usuario, datos)
 
@@ -73,7 +80,9 @@ def actualizar_historial(
     conexion: pyodbc.Connection = Depends(get_db),
 ):
     servicio = HistorialService(
-        HistorialRepository(conexion), MascotaRepository(conexion)
+        HistorialRepository(conexion),
+        MascotaRepository(conexion),
+        VeterinarioRepository(conexion),
     )
     return servicio.actualizar(usuario, historial_id, datos)
 
@@ -85,6 +94,8 @@ def eliminar_historial(
     conexion: pyodbc.Connection = Depends(get_db),
 ):
     servicio = HistorialService(
-        HistorialRepository(conexion), MascotaRepository(conexion)
+        HistorialRepository(conexion),
+        MascotaRepository(conexion),
+        VeterinarioRepository(conexion),
     )
     return servicio.eliminar(usuario, historial_id)

@@ -4,11 +4,24 @@ import pyodbc
 
 from ..models.cita_model import Cita
 from ..schemas.cita_esquema import CitaActualizar, CitaCrear
+from .catalogos import obtener_id, obtener_o_crear_sede
 
 COLUMNAS_CITA = (
-    "id, usuario_id, mascota_id, veterinario_id, mascota_nombre, motivo, doctor, "
-    "especialidad, fecha, hora, sede, direccion, estado, indicaciones, creado_en"
+    "c.id, c.usuario_id, c.mascota_id, c.veterinario_id, "
+    "m.nombre AS mascota_nombre, c.motivo, v.nombre_mostrado AS doctor, "
+    "esp.nombre AS especialidad, c.fecha, c.hora, s.nombre AS sede, "
+    "s.direccion, ec.nombre AS estado, c.indicaciones, c.creado_en"
 )
+
+CONSULTA_BASE = f"""
+    SELECT {COLUMNAS_CITA}
+    FROM dbo.citas c
+    JOIN dbo.mascotas m ON m.id = c.mascota_id
+    LEFT JOIN dbo.veterinarios v ON v.usuario_id = c.veterinario_id
+    LEFT JOIN dbo.especialidades esp ON esp.id = v.especialidad_id
+    LEFT JOIN dbo.sedes s ON s.id = c.sede_id
+    JOIN dbo.estados_cita ec ON ec.id = c.estado_id
+"""
 
 
 def _hora_a_texto(valor) -> str:
@@ -49,22 +62,22 @@ class CitaRepository:
         desde: date | None = None,
         hasta: date | None = None,
     ) -> list[Cita]:
-        consulta = f"SELECT {COLUMNAS_CITA} FROM citas WHERE 1 = 1"
+        consulta = f"{CONSULTA_BASE} WHERE 1 = 1"
         parametros: list[object] = []
 
         if usuario_id is not None:
-            consulta += " AND usuario_id = ?"
+            consulta += " AND c.usuario_id = ?"
             parametros.append(usuario_id)
 
         if desde is not None:
-            consulta += " AND fecha >= ?"
+            consulta += " AND c.fecha >= ?"
             parametros.append(desde)
 
         if hasta is not None:
-            consulta += " AND fecha <= ?"
+            consulta += " AND c.fecha <= ?"
             parametros.append(hasta)
 
-        consulta += " ORDER BY fecha DESC, hora DESC"
+        consulta += " ORDER BY c.fecha DESC, c.hora DESC"
 
         cursor = self.conexion.cursor()
 
@@ -76,12 +89,14 @@ class CitaRepository:
 
         return [_fila_a_cita(fila) for fila in filas]
 
-    def obtener(self, cita_id: int, usuario_id: int | None = None) -> Cita | None:
-        consulta = f"SELECT {COLUMNAS_CITA} FROM citas WHERE id = ?"
+    def obtener(
+        self, cita_id: int, usuario_id: int | None = None
+    ) -> Cita | None:
+        consulta = f"{CONSULTA_BASE} WHERE c.id = ?"
         parametros: list[object] = [cita_id]
 
         if usuario_id is not None:
-            consulta += " AND usuario_id = ?"
+            consulta += " AND c.usuario_id = ?"
             parametros.append(usuario_id)
 
         cursor = self.conexion.cursor()
@@ -98,35 +113,32 @@ class CitaRepository:
         self,
         datos: CitaCrear,
         usuario_id: int,
-        mascota_nombre: str,
-        especialidad: str | None,
+        veterinario_id: int | None,
         sede: str | None,
         direccion: str | None,
     ) -> Cita:
-        consulta = f"""
-            INSERT INTO citas
-                (usuario_id, mascota_id, veterinario_id, mascota_nombre, motivo,
-                 doctor, especialidad, fecha, hora, sede, direccion, estado)
-            OUTPUT INSERTED.{COLUMNAS_CITA.replace(", ", ", INSERTED.")}
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pendiente')
-        """
+        sede_id = obtener_o_crear_sede(self.conexion, sede, direccion)
 
         cursor = self.conexion.cursor()
 
         try:
             cursor.execute(
-                consulta,
+                """
+                INSERT INTO dbo.citas
+                    (usuario_id, mascota_id, veterinario_id, motivo, fecha,
+                     hora, sede_id, estado_id)
+                OUTPUT INSERTED.id
+                VALUES (?, ?, ?, ?, ?, ?, ?,
+                        (SELECT id FROM dbo.estados_cita
+                         WHERE nombre = N'Pendiente'))
+                """,
                 usuario_id,
                 datos.mascota_id,
-                datos.veterinario_id,
-                mascota_nombre,
+                veterinario_id,
                 datos.motivo,
-                datos.doctor,
-                especialidad,
                 datos.fecha,
                 datos.hora,
-                sede,
-                direccion,
+                sede_id,
             )
             fila = cursor.fetchone()
         finally:
@@ -135,56 +147,70 @@ class CitaRepository:
         if fila is None:
             raise RuntimeError("No se pudo recuperar la cita creada")
 
-        return _fila_a_cita(fila)
+        cita = self.obtener(int(fila[0]))
+        if cita is None:
+            raise RuntimeError("No se pudo recuperar la cita creada")
 
-    def actualizar(self, cita_id: int, datos: CitaActualizar) -> Cita | None:
-        consulta = f"""
-            UPDATE citas
-            SET motivo = ?, doctor = ?, fecha = ?, hora = ?
-            OUTPUT INSERTED.{COLUMNAS_CITA.replace(", ", ", INSERTED.")}
-            WHERE id = ?
-        """
+        return cita
+
+    def actualizar(
+        self,
+        cita_id: int,
+        datos: CitaActualizar,
+        veterinario_id: int | None,
+    ) -> Cita | None:
+        cursor = self.conexion.cursor()
+
+        try:
+            cursor.execute(
+                """
+                UPDATE dbo.citas
+                SET motivo = ?, veterinario_id = ?, fecha = ?, hora = ?
+                WHERE id = ?
+                """,
+                datos.motivo,
+                veterinario_id,
+                datos.fecha,
+                datos.hora,
+                cita_id,
+            )
+            filas = cursor.rowcount
+        finally:
+            cursor.close()
+
+        if filas == 0:
+            return None
+
+        return self.obtener(cita_id)
+
+    def cambiar_estado(self, cita_id: int, estado: str) -> Cita | None:
+        estado_id = obtener_id(self.conexion, "estados_cita", estado)
+
+        if estado_id is None:
+            return None
 
         cursor = self.conexion.cursor()
 
         try:
             cursor.execute(
-                consulta,
-                datos.motivo,
-                datos.doctor,
-                datos.fecha,
-                datos.hora,
+                "UPDATE dbo.citas SET estado_id = ? WHERE id = ?",
+                estado_id,
                 cita_id,
             )
-            fila = cursor.fetchone()
+            filas = cursor.rowcount
         finally:
             cursor.close()
 
-        return _fila_a_cita(fila) if fila else None
+        if filas == 0:
+            return None
 
-    def cambiar_estado(self, cita_id: int, estado: str) -> Cita | None:
-        consulta = f"""
-            UPDATE citas
-            SET estado = ?
-            OUTPUT INSERTED.{COLUMNAS_CITA.replace(", ", ", INSERTED.")}
-            WHERE id = ?
-        """
-
-        cursor = self.conexion.cursor()
-
-        try:
-            cursor.execute(consulta, estado, cita_id)
-            fila = cursor.fetchone()
-        finally:
-            cursor.close()
-
-        return _fila_a_cita(fila) if fila else None
+        return self.obtener(cita_id)
 
     def eliminar(self, cita_id: int) -> bool:
         cursor = self.conexion.cursor()
 
         try:
-            cursor.execute("DELETE FROM citas WHERE id = ?", cita_id)
+            cursor.execute("DELETE FROM dbo.citas WHERE id = ?", cita_id)
             filas = cursor.rowcount
         finally:
             cursor.close()

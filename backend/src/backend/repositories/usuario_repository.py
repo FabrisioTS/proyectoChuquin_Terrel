@@ -5,9 +5,15 @@ import pyodbc
 from ..models.usuario_model import Usuario
 from ..schemas.usuario_esquema import UsuarioRegistro
 
-# Columnas de la tabla usuarios en el mismo orden que la dataclass Usuario.
+# Columnas de la consulta base (rol resuelto desde el catálogo).
 COLUMNAS_USUARIO = (
-    "id, nombres, apellidos, email, telefono, dni, password_hash, rol"
+    "u.id, u.nombres, u.apellidos, u.email, u.telefono, u.dni, "
+    "u.password_hash, r.nombre AS rol"
+)
+
+CONSULTA_BASE = (
+    f"SELECT {COLUMNAS_USUARIO} FROM dbo.usuarios u "
+    "JOIN dbo.roles r ON r.id = u.rol_id"
 )
 
 
@@ -28,12 +34,12 @@ class UsuarioRepository:
     def __init__(self, conexion: pyodbc.Connection):
         self.conexion = conexion
 
-    def _buscar_uno(self, consulta: str, valor: Any) -> Usuario | None:
+    def _buscar_uno(self, condicion: str, valor: Any) -> Usuario | None:
         cursor = self.conexion.cursor()
 
         try:
             # Consulta parametrizada con "?" (evita inyección SQL).
-            cursor.execute(consulta, valor)
+            cursor.execute(f"{CONSULTA_BASE} WHERE {condicion}", valor)
             fila = cursor.fetchone()
         finally:
             cursor.close()
@@ -41,34 +47,25 @@ class UsuarioRepository:
         return _fila_a_usuario(fila) if fila else None
 
     def obtener_usuario_por_id(self, usuario_id: int) -> Usuario | None:
-        return self._buscar_uno(
-            f"SELECT {COLUMNAS_USUARIO} FROM usuarios WHERE id = ?",
-            usuario_id,
-        )
+        return self._buscar_uno("u.id = ?", usuario_id)
 
     def obtener_usuario_por_email(self, email: str) -> Usuario | None:
-        return self._buscar_uno(
-            f"SELECT {COLUMNAS_USUARIO} FROM usuarios WHERE email = ?",
-            email,
-        )
+        return self._buscar_uno("u.email = ?", email)
 
     def obtener_usuario_por_dni(self, dni: str) -> Usuario | None:
-        return self._buscar_uno(
-            f"SELECT {COLUMNAS_USUARIO} FROM usuarios WHERE dni = ?",
-            dni,
-        )
+        return self._buscar_uno("u.dni = ?", dni)
 
     def listar_por_rol(self, rol: str | None = None) -> list[Usuario]:
         cursor = self.conexion.cursor()
         try:
             if rol:
                 cursor.execute(
-                    f"SELECT {COLUMNAS_USUARIO} FROM usuarios WHERE rol = ? ORDER BY apellidos, nombres",
+                    f"{CONSULTA_BASE} WHERE r.nombre = ? ORDER BY u.apellidos, u.nombres",
                     rol,
                 )
             else:
                 cursor.execute(
-                    f"SELECT {COLUMNAS_USUARIO} FROM usuarios ORDER BY apellidos, nombres"
+                    f"{CONSULTA_BASE} ORDER BY u.apellidos, u.nombres"
                 )
             filas = cursor.fetchall()
             return [_fila_a_usuario(fila) for fila in filas]
@@ -81,10 +78,11 @@ class UsuarioRepository:
         password_hashed: str,
         rol: str = "propietario",
     ) -> Usuario:
-        consulta = f"""
-            INSERT INTO usuarios (nombres, apellidos, email, telefono, dni, password_hash, rol)
-            OUTPUT INSERTED.{COLUMNAS_USUARIO.replace(", ", ", INSERTED.")}
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+        consulta = """
+            INSERT INTO dbo.usuarios
+                (nombres, apellidos, email, telefono, dni, password_hash, rol_id)
+            OUTPUT INSERTED.id
+            VALUES (?, ?, ?, ?, ?, ?, (SELECT id FROM dbo.roles WHERE nombre = ?))
         """
 
         cursor = self.conexion.cursor()
@@ -107,7 +105,11 @@ class UsuarioRepository:
         if fila is None:
             raise RuntimeError("No se pudo recuperar el usuario recién creado")
 
-        return _fila_a_usuario(fila)
+        usuario = self.obtener_usuario_por_id(int(fila[0]))
+        if usuario is None:
+            raise RuntimeError("No se pudo recuperar el usuario recién creado")
+
+        return usuario
 
     def actualizar_usuario(
         self,
@@ -117,27 +119,29 @@ class UsuarioRepository:
         email: str,
         telefono: str,
     ) -> Usuario:
-        consulta = f"""
-            UPDATE usuarios
-            SET nombres = ?, apellidos = ?, email = ?, telefono = ?
-            OUTPUT INSERTED.{COLUMNAS_USUARIO.replace(", ", ", INSERTED.")}
-            WHERE id = ?
-        """
-
         cursor = self.conexion.cursor()
 
         try:
             cursor.execute(
-                consulta, nombres, apellidos, email, telefono, usuario_id
+                """
+                UPDATE dbo.usuarios
+                SET nombres = ?, apellidos = ?, email = ?, telefono = ?
+                WHERE id = ?
+                """,
+                nombres,
+                apellidos,
+                email,
+                telefono,
+                usuario_id,
             )
-            fila = cursor.fetchone()
         finally:
             cursor.close()
 
-        if fila is None:
+        usuario = self.obtener_usuario_por_id(usuario_id)
+        if usuario is None:
             raise RuntimeError("No se pudo recuperar el usuario actualizado")
 
-        return _fila_a_usuario(fila)
+        return usuario
 
     def actualizar_password_hash(
         self, usuario_id: int, password_hashed: str
@@ -146,7 +150,7 @@ class UsuarioRepository:
 
         try:
             cursor.execute(
-                "UPDATE usuarios SET password_hash = ? WHERE id = ?",
+                "UPDATE dbo.usuarios SET password_hash = ? WHERE id = ?",
                 password_hashed,
                 usuario_id,
             )

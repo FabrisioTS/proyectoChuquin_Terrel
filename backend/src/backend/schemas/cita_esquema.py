@@ -20,6 +20,7 @@ class CitaActualizar(BaseModel):
     doctor: str | None = Field(default=None, max_length=100)
     fecha: date
     hora: str = Field(pattern=r"^\d{2}:\d{2}$")
+    veterinario_id: int | None = None
 
 
 class CitaEstado(BaseModel):

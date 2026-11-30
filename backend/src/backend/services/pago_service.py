@@ -28,19 +28,28 @@ class PagoService:
         Si cualquier producto no existe o no tiene stock, se lanza un 400 y
         get_db hace rollback de todos los cambios.
         """
+        # Se agrupan las líneas repetidas para respetar la unicidad
+        # (pago_id, producto_id) de pago_detalle.
+        cantidades: dict[int, int] = {}
+        for item in datos.items:
+            cantidades[item.producto_id] = (
+                cantidades.get(item.producto_id, 0) + item.cantidad
+            )
+
         total = 0.0
         detalle: list[str] = []
+        lineas: list[tuple[int, int, float]] = []
 
-        for item in datos.items:
-            producto = self.producto_repositorio.obtener(item.producto_id)
+        for producto_id, cantidad in cantidades.items():
+            producto = self.producto_repositorio.obtener(producto_id)
 
             if not producto or not producto.activo:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"Producto {item.producto_id} no encontrado",
+                    detail=f"Producto {producto_id} no encontrado",
                 )
 
-            if producto.stock < item.cantidad:
+            if producto.stock < cantidad:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=(
@@ -50,19 +59,20 @@ class PagoService:
                 )
 
             if not self.producto_repositorio.descontar_stock(
-                item.producto_id, item.cantidad
+                producto_id, cantidad
             ):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"No se pudo descontar el stock de {producto.nombre}",
                 )
 
-            total += producto.precio * item.cantidad
-            detalle.append(f"{item.cantidad}x {producto.nombre}")
+            total += producto.precio * cantidad
+            detalle.append(f"{cantidad}x {producto.nombre}")
+            lineas.append((producto.id, cantidad, producto.precio))
 
         concepto = "Compra de tienda: " + ", ".join(detalle)
 
-        return self.pago_repositorio.crear(
+        pago = self.pago_repositorio.crear(
             usuario_id=usuario.id,
             codigo=self.pago_repositorio.siguiente_codigo(),
             concepto=concepto[:200],
@@ -71,6 +81,13 @@ class PagoService:
             metodo=datos.metodo,
             estado="Pagado",
         )
+
+        for producto_id, cantidad, precio in lineas:
+            self.pago_repositorio.crear_detalle(
+                pago.id, producto_id, cantidad, precio
+            )
+
+        return pago
 
     def marcar_pagado(self, usuario: Usuario, pago_id: int) -> Pago:
         pago = self.pago_repositorio.marcar_pagado(
@@ -97,4 +114,5 @@ class PagoService:
             metodo=datos.metodo,
             estado=datos.estado,
             mascota_nombre=datos.mascota_nombre,
+            mascota_id=datos.mascota_id,
         )
