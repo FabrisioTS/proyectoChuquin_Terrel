@@ -8,7 +8,6 @@ export interface Mascota {
     edad: number;
     sexo: string;
     peso: number;
-    microchip: string;
     diagnostico: string;
     cobertura: string;
     foto: string;

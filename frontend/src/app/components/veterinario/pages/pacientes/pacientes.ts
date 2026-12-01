@@ -30,7 +30,6 @@ export class Pacientes {
                 mascota.nombre,
                 mascota.especie,
                 mascota.raza,
-                mascota.microchip,
                 mascota.diagnostico,
                 dueno?.nombres ?? '',
                 dueno?.apellidos ?? '',

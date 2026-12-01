@@ -360,7 +360,6 @@ BEGIN
         edad         INT               NULL,
         sexo         NVARCHAR(20)      NULL,
         peso         DECIMAL(6,2)      NULL,
-        microchip    NVARCHAR(50)      NULL,
         cobertura_id INT               NULL,
         foto         NVARCHAR(300)     NULL,
         activo       BIT               NOT NULL CONSTRAINT DF_mascotas_activo DEFAULT (1),
@@ -1131,6 +1130,9 @@ IF COL_LENGTH('dbo.mascotas', 'cobertura') IS NOT NULL
 GO
 IF COL_LENGTH('dbo.mascotas', 'diagnostico') IS NOT NULL
     ALTER TABLE dbo.mascotas DROP COLUMN diagnostico;
+GO
+IF COL_LENGTH('dbo.mascotas', 'microchip') IS NOT NULL
+    ALTER TABLE dbo.mascotas DROP COLUMN microchip;
 GO
 
 IF OBJECT_ID(N'CK_citas_estado', N'C') IS NOT NULL

@@ -6,7 +6,7 @@ from .catalogos import obtener_id, obtener_o_crear_id
 
 COLUMNAS_MASCOTA = (
     "m.id, m.usuario_id, m.nombre, e.codigo AS especie, m.raza, m.edad, "
-    "m.sexo, m.peso, m.microchip, d.diagnostico, pc.nombre AS cobertura, "
+    "m.sexo, m.peso, d.diagnostico, pc.nombre AS cobertura, "
     "m.foto, m.activo, m.creado_en"
 )
 
@@ -37,7 +37,6 @@ def _fila_a_mascota(fila: pyodbc.Row) -> Mascota:
         edad=fila.edad,
         sexo=fila.sexo,
         peso=float(fila.peso) if fila.peso is not None else None,
-        microchip=fila.microchip,
         diagnostico=fila.diagnostico,
         cobertura=fila.cobertura,
         foto=fila.foto,
@@ -159,9 +158,9 @@ class MascotaRepository:
         consulta = """
             INSERT INTO dbo.mascotas
                 (usuario_id, nombre, especie_id, raza, edad, sexo, peso,
-                 microchip, cobertura_id, foto, activo)
+                 cobertura_id, foto, activo)
             OUTPUT INSERTED.id
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
         """
 
         cobertura_id = obtener_o_crear_id(
@@ -179,7 +178,6 @@ class MascotaRepository:
                 datos.edad,
                 datos.sexo,
                 datos.peso,
-                datos.microchip,
                 cobertura_id,
                 datos.foto,
             )
@@ -208,7 +206,7 @@ class MascotaRepository:
         consulta = """
             UPDATE dbo.mascotas
             SET nombre = ?, especie_id = ?, raza = ?, edad = ?, sexo = ?,
-                peso = ?, microchip = ?, cobertura_id = ?, foto = ?
+                peso = ?, cobertura_id = ?, foto = ?
             WHERE id = ? AND activo = 1
         """
         cobertura_id = obtener_o_crear_id(
@@ -221,7 +219,6 @@ class MascotaRepository:
             datos.edad,
             datos.sexo,
             datos.peso,
-            datos.microchip,
             cobertura_id,
             datos.foto,
             mascota_id,

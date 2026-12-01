@@ -12,7 +12,6 @@ class MascotaCrear(BaseModel):
     edad: int | None = Field(default=None, ge=0)
     sexo: str | None = Field(default=None, max_length=20)
     peso: float | None = Field(default=None, ge=0)
-    microchip: str | None = Field(default=None, max_length=50)
     diagnostico: str | None = Field(default=None, max_length=300)
     cobertura: str | None = Field(default=None, max_length=100)
     foto: str | None = Field(default=None, max_length=300)
@@ -27,7 +26,6 @@ class MascotaActualizar(BaseModel):
     edad: int | None = Field(default=None, ge=0)
     sexo: str | None = Field(default=None, max_length=20)
     peso: float | None = Field(default=None, ge=0)
-    microchip: str | None = Field(default=None, max_length=50)
     diagnostico: str | None = Field(default=None, max_length=300)
     cobertura: str | None = Field(default=None, max_length=100)
     foto: str | None = Field(default=None, max_length=300)
@@ -44,7 +42,6 @@ class MascotaRespuesta(BaseModel):
     edad: int | None
     sexo: str | None
     peso: float | None
-    microchip: str | None
     diagnostico: str | None
     cobertura: str | None
     foto: str | None

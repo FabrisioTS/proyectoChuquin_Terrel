@@ -74,12 +74,6 @@
             </label>
 
             <label class="block">
-                <span class="text-[11px] font-bold text-slate-600">Microchip</span>
-                <input formControlName="microchip" type="text" placeholder="#0000-PER-2026"
-                    class="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs outline-none focus:border-accent-600 focus:bg-white" />
-            </label>
-
-            <label class="block">
                 <span class="text-[11px] font-bold text-slate-600">Diagnóstico actual</span>
                 <input formControlName="diagnostico" type="text"
                     class="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs outline-none focus:border-accent-600 focus:bg-white" />
@@ -139,10 +133,6 @@
             </div>
 
             <div class="space-y-1.5 rounded-2xl bg-slate-50 p-3 text-[11px]">
-                <div class="flex justify-between gap-2 text-slate-500">
-                    <span>Microchip:</span>
-                    <span class="truncate font-bold text-slate-800">{{ mascota.microchip || 'No registrado' }}</span>
-                </div>
                 <div class="flex justify-between gap-2 text-slate-500">
                     <span>Cobertura:</span>
                     <span class="truncate font-bold text-slate-800">{{ mascota.cobertura || 'Sin plan' }}</span>
