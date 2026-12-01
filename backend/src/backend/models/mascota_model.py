@@ -14,7 +14,6 @@ class Mascota:
     edad: int | None
     sexo: str | None
     peso: float | None
-    microchip: str | None
     diagnostico: str | None
     cobertura: str | None
     foto: str | None

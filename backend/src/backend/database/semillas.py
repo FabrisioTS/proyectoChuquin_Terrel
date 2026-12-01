@@ -267,7 +267,7 @@ PRODUCTOS_SEMILLA = (
     ),
 )
 
-# (nombre, especie, raza, edad, sexo, peso, microchip, diagnostico, cobertura, foto)
+# (nombre, especie, raza, edad, sexo, peso, diagnostico, cobertura, foto)
 MASCOTAS_DEMO = (
     (
         "Simba",
@@ -276,7 +276,6 @@ MASCOTAS_DEMO = (
         5,
         "Macho castrado",
         31.5,
-        "#7890-PER-2021",
         "Salud óptima",
         "Plan Preventivo Senior",
         "https://images.unsplash.com/photo-1552053831-71594a27632d"
@@ -289,7 +288,6 @@ MASCOTAS_DEMO = (
         3,
         "Macho",
         4.8,
-        "#4512-PER-2023",
         "Tratamiento dermatológico al día",
         "Plan Esencial Felino",
         "https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba"

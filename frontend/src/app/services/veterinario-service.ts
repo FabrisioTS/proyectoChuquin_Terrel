@@ -25,7 +25,6 @@ interface MascotaApi {
     edad: number | null;
     sexo: string | null;
     peso: number | null;
-    microchip: string | null;
     diagnostico: string | null;
     cobertura: string | null;
     foto: string | null;
@@ -105,7 +104,6 @@ function mapearMascota(api: MascotaApi): Mascota {
         edad: api.edad ?? 0,
         sexo: api.sexo ?? '',
         peso: api.peso ?? 0,
-        microchip: api.microchip ?? '',
         diagnostico: api.diagnostico ?? '',
         cobertura: api.cobertura ?? '',
         foto: api.foto ?? '',

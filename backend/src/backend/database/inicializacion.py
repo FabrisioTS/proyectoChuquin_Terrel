@@ -343,7 +343,6 @@ def _insertar_demo(conexion: pyodbc.Connection) -> bool:
             edad,
             sexo,
             peso,
-            microchip,
             diagnostico,
             cobertura,
             foto,
@@ -360,9 +359,9 @@ def _insertar_demo(conexion: pyodbc.Connection) -> bool:
                 """
                 INSERT INTO dbo.mascotas
                     (usuario_id, nombre, especie_id, raza, edad, sexo, peso,
-                     microchip, cobertura_id, foto, activo)
+                     cobertura_id, foto, activo)
                 OUTPUT INSERTED.id
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                 """,
                 propietario_id,
                 nombre,
@@ -371,7 +370,6 @@ def _insertar_demo(conexion: pyodbc.Connection) -> bool:
                 edad,
                 sexo,
                 peso,
-                microchip,
                 cobertura_id,
                 foto,
             )

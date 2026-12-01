@@ -26,7 +26,7 @@ export class Mascotas {
                 return true;
             }
 
-            const texto = `${mascota.nombre} ${mascota.raza} ${mascota.especie} ${mascota.microchip}`;
+            const texto = `${mascota.nombre} ${mascota.raza} ${mascota.especie}`;
             return texto.toLowerCase().includes(termino);
         });
     });
@@ -41,7 +41,6 @@ export class Mascotas {
         edad: [1, [Validators.required, Validators.min(0)]],
         sexo: ['Macho', Validators.required],
         peso: [1, [Validators.required, Validators.min(0)]],
-        microchip: [''],
         diagnostico: ['Salud Óptima'],
         cobertura: ['Plan Preventivo'],
     });
@@ -57,7 +56,6 @@ export class Mascotas {
                 edad: mascota.edad,
                 sexo: mascota.sexo,
                 peso: mascota.peso,
-                microchip: mascota.microchip,
                 diagnostico: mascota.diagnostico,
                 cobertura: mascota.cobertura,
             });
@@ -69,7 +67,6 @@ export class Mascotas {
                 edad: 1,
                 sexo: 'Macho',
                 peso: 1,
-                microchip: '',
                 diagnostico: 'Salud Óptima',
                 cobertura: 'Plan Preventivo',
             });
@@ -98,7 +95,6 @@ export class Mascotas {
             edad: Number(valor.edad),
             sexo: (valor.sexo ?? '').trim(),
             peso: Number(valor.peso),
-            microchip: (valor.microchip ?? '').trim(),
             diagnostico: (valor.diagnostico ?? '').trim(),
             cobertura: (valor.cobertura ?? '').trim(),
         };
